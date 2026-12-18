@@ -29,8 +29,10 @@ function rich(s) {
 const champImg = a => `${ASSETS}champions/champion_icons/${a}.webp`;
 const itemImg = a => `${ASSETS}items/${a}.webp`;
 const augImg = a => `${ASSETS}augments/${a}.webp`;
-const img = (src, cls = '', alt = '') =>
-  `<img src="${esc(src)}" class="${cls}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="this.style.visibility='hidden'">`;
+const img = (src, cls = '', alt = '', fallback = '') =>
+  `<img src="${esc(src)}" class="${cls}" alt="${esc(alt)}" loading="lazy" decoding="async" onerror="${fallback ? `this.onerror=null;this.src='${esc(fallback)}'` : "this.style.visibility='hidden'"}">`;
+// Some augments have no icon on TFT Academy's server; use their placeholder for that rarity.
+const augFallback = a => `${ASSETS}augments/missing-t${state.d?.augs[a]?.tier || 1}.webp`;
 const stars = n => (n > 1 ? `<span class="st">${'★'.repeat(n)}</span>` : '');
 function ago(iso) {
   const t = Date.parse(String(iso).replace(' ', 'T'));
@@ -54,6 +56,8 @@ const urls = set => ({
   traits: `${API}assets/traits?set=${set}`,
   items: `${API}assets/items?set=${set}`,
   augments: `${API}assets/augments?set=${set}`,
+  augTier: `${API}tierlist/augments?set=${set}`,
+  itemTier: `${API}tierlist/items?set=${set}`,
 });
 
 async function readCached(set) {
@@ -96,7 +100,16 @@ function index(raw) {
   for (const a of raw.augments.augments) augs[a.apiName] = a;
   const comps = raw.comps.guides.filter(g => g.isPublic);
   const updated = comps.reduce((m, g) => (g.updated > m ? g.updated : m), '');
-  return { champs, items, augs, traitsByApi, comps, updated, raw };
+  // Augment tier lists: one per augment rarity (1-3) and stage (All, 2-1, 3-2, 4-2).
+  const augTier = {};
+  for (const t of raw.augTier.augments_tierlists || []) augTier[`${t.augmenttier}|${t.stage}`] = t;
+  // Item tier lists: keep the most recently updated non-empty list per item type.
+  const itemTier = {};
+  for (const t of raw.itemTier.items_tierlists || []) {
+    if (!Object.values(t.tier || {}).some(l => l.length)) continue;
+    if (!itemTier[t.type] || t.updated > itemTier[t.type].updated) itemTier[t.type] = t;
+  }
+  return { champs, items, augs, traitsByApi, comps, updated, augTier, itemTier, raw };
 }
 
 async function load(force) {
@@ -185,7 +198,7 @@ function board(units) {
   return h + '</div>';
 }
 const iconRow = (list, srcFn, lookup) =>
-  `<div class="icons">${list.map(a => `<div class="ico">${img(srcFn(a), '', lookup[a]?.name)}${esc(lookup[a]?.name || a)}</div>`).join('')}</div>`;
+  `<div class="icons">${list.map(a => `<div class="ico">${img(srcFn(a), '', lookup[a]?.name, srcFn === augImg ? augFallback(a) : '')}${esc(lookup[a]?.name || a)}</div>`).join('')}</div>`;
 
 // ---------- tabs ----------
 function chips(key, opts) {
@@ -230,7 +243,7 @@ function viewAugments() {
   const list = Object.values(state.d.augs).filter(a => !a.disabled && (f === 'all' || String(a.tier) === f) && match(a.name, a.description))
     .sort((a, b) => a.tier - b.tier || a.name.localeCompare(b.name));
   return chips('atier', [['all', 'All'], ['1', 'Silver'], ['2', 'Gold'], ['3', 'Prismatic']]) +
-    `<div class="list">${list.map(a => `<div class="row">${img(augImg(a.apiName), `aug-t${a.tier}`, a.name)}<div><div class="nm">${esc(a.name)}</div><div class="ds">${rich(a.description)}</div></div></div>`).join('')}</div>` +
+    `<div class="list">${list.map(a => `<div class="row">${img(augImg(a.apiName), `aug-t${a.tier}`, a.name, augFallback(a.apiName))}<div><div class="nm">${esc(a.name)}</div><div class="ds">${rich(a.description)}</div></div></div>`).join('')}</div>` +
     (list.length ? '' : '<div class="empty">No augments match.</div>');
 }
 
@@ -245,7 +258,83 @@ function viewChampions() {
     (list.length ? '' : '<div class="empty">No champions match.</div>');
 }
 
-const VIEWS = { comps: viewComps, items: viewItems, augments: viewAugments, champions: viewChampions };
+// ---------- tier lists ----------
+function tierGroups(tiers, render) {
+  let h = '';
+  for (const t of TIERS) {
+    const list = (tiers[t] || []).map(render).filter(Boolean);
+    if (!list.length) continue;
+    h += `<h2 class="tier"><span class="tbadge" style="background:var(--${t})">${t}</span><span class="muted">${list.length}</span></h2><div class="tgrid">${list.join('')}</div>`;
+  }
+  return h || '<div class="empty">Nothing matches.</div>';
+}
+const tcell = (src, name, attr, cls = '', fb = '') =>
+  `<button class="tcell" ${attr}>${img(src, cls, name, fb)}<span>${esc(name)}</span></button>`;
+
+function viewTierlist() {
+  const kind = state.filter.tlkind ??= 'augments';
+  let h = chips('tlkind', [['augments', 'Augments'], ['items', 'Items']]);
+  if (kind === 'augments') {
+    const rar = state.filter.tlrar ??= '2';
+    const stages = [...new Set(Object.values(state.d.augTier).map(t => t.stage))]
+      .sort((a, b) => (a === 'All' ? -1 : b === 'All' ? 1 : a.localeCompare(b)));
+    const stage = state.filter.tlstage = stages.includes(state.filter.tlstage) ? state.filter.tlstage : stages[0];
+    h += chips('tlrar', [['1', 'Silver'], ['2', 'Gold'], ['3', 'Prismatic']]);
+    if (stages.length) h += chips('tlstage', stages.map(s => [s, s === 'All' ? 'All stages' : `Stage ${s}`]));
+    const t = state.d.augTier[`${rar}|${stage}`];
+    if (!t) return h + '<div class="empty">No tier list for this yet.</div>';
+    h += `<div class="muted" style="margin:-2px 0 4px">Updated ${ago(t.updated)}</div>`;
+    h += tierGroups(t.tier, a => {
+      const aug = state.d.augs[a];
+      if (!aug || !match(aug.name, aug.description)) return '';
+      return tcell(augImg(a), aug.name, `data-aug="${esc(a)}"`, `aug-t${aug.tier}`, augFallback(a));
+    });
+  } else {
+    const types = [['craftables', 'Craftable'], ['radiants', 'Radiant'], ['ornns', 'Artifacts'], ['emblems', 'Emblems'], ['supports', 'Support']]
+      .filter(([k]) => state.d.itemTier[k]);
+    const type = state.filter.tltype = state.d.itemTier[state.filter.tltype] ? state.filter.tltype : types[0]?.[0];
+    h += chips('tltype', types);
+    const t = state.d.itemTier[type];
+    if (!t) return h + '<div class="empty">No item tier list yet.</div>';
+    h += `<div class="muted" style="margin:-2px 0 4px">Updated ${ago(t.updated)}</div>`;
+    h += tierGroups(t.tier, a => {
+      const it = state.d.items[a];
+      if (!it || !match(it.name, it.description)) return '';
+      return tcell(itemImg(a), it.name, `data-item="${esc(a)}"`);
+    });
+  }
+  return h;
+}
+
+function showAug(api) {
+  const a = state.d.augs[api];
+  if (!a) return;
+  const rar = ['', 'Silver', 'Gold', 'Prismatic'][a.tier] || '';
+  const ranks = Object.values(state.d.augTier).filter(t => t.augmenttier === a.tier)
+    .map(t => [t.stage, TIERS.find(k => (t.tier[k] || []).includes(api))]).filter(([, k]) => k)
+    .sort((x, y) => (x[0] === 'All' ? -1 : y[0] === 'All' ? 1 : x[0].localeCompare(y[0])));
+  let h = `<div class="row" style="background:none;padding:0">${img(augImg(api), `aug-t${a.tier}`, a.name, augFallback(api))}<div><div class="nm">${esc(a.name)}</div><div class="ds">${rar} augment</div></div></div>`;
+  h += `<div class="tip">${rich(a.description)}</div>`;
+  if (ranks.length) h += `<div class="sec">Tier by stage</div><div class="traits">${ranks.map(([s, k]) => `<span class="tr"><b style="background:var(--${k})">${k}</b>${s === 'All' ? 'Overall' : esc(s)}</span>`).join('')}</div>`;
+  const inComps = state.d.comps.filter(g => (g.augments || []).some(x => x.apiName === api && !x.disabled));
+  if (inComps.length) h += `<div class="sec">Recommended in</div>${inComps.map(g => `<button class="comp" data-comp="${esc(g.id)}"><div class="comp-h"><span class="tbadge" style="background:var(--${g.tier})">${g.tier}</span><span class="comp-t">${esc(compName(g))}</span></div></button>`).join('')}`;
+  openSheet(a.name, h, `#aug/${api}`);
+}
+
+function showItem(api) {
+  const it = state.d.items[api];
+  if (!it) return;
+  const t = state.d.itemTier[it.type];
+  const k = t && TIERS.find(x => (t.tier[x] || []).includes(api));
+  let h = `<div class="row" style="background:none;padding:0">${img(itemImg(api), '', it.name)}<div><div class="nm">${esc(it.name)}</div>${k ? `<div class="ds"><span class="tbadge" style="background:var(--${k});width:20px;height:20px;font-size:12px">${k}</span></div>` : ''}</div></div>`;
+  h += `<div class="tip">${rich(it.description)}</div>`;
+  if (it.composition?.length) h += `<div class="sec">Recipe</div>${iconRow(it.composition, itemImg, state.d.items)}`;
+  const holders = Object.values(state.d.champs).filter(c => (c.recommendedItems || []).includes(api));
+  if (holders.length) h += `<div class="sec">Good on</div><div class="units">${holders.map(c => `<button data-champ="${esc(c.apiName)}" class="u">${img(champImg(c.apiName), `ci cost${c.cost}`, c.name)}</button>`).join('')}</div>`;
+  openSheet(it.name, h, `#item/${api}`);
+}
+
+const VIEWS = { comps: viewComps, items: viewItems, augments: viewAugments, champions: viewChampions, tierlist: viewTierlist };
 
 function render() {
   if (!state.d) return;
@@ -302,12 +391,14 @@ function route() {
   if (!state.d) return;
   if (kind === 'comp') showComp(id);
   else if (kind === 'champ') showChamp(id);
+  else if (kind === 'aug') showAug(id);
+  else if (kind === 'item') showItem(id);
   else closeSheet();
 }
 
 // ---------- events ----------
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-f],[data-comp],[data-champ]');
+  const t = e.target.closest('[data-tab],[data-f],[data-comp],[data-champ],[data-aug],[data-item]');
   if (!t) return;
   if (t.dataset.tab) {
     state.tab = t.dataset.tab; localStorage.setItem('tft.tab', state.tab);
@@ -316,6 +407,8 @@ document.addEventListener('click', e => {
     state.filter[t.dataset.f] = t.dataset.v; render();
   } else if (t.dataset.comp) showComp(t.dataset.comp);
   else if (t.dataset.champ) showChamp(t.dataset.champ);
+  else if (t.dataset.aug) showAug(t.dataset.aug);
+  else if (t.dataset.item) showItem(t.dataset.item);
 });
 $('#back').addEventListener('click', () => (history.state?.sheet ? history.back() : (closeSheet(), history.replaceState(null, '', location.pathname + location.search))));
 window.addEventListener('popstate', route);
