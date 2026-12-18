@@ -1,5 +1,5 @@
 // Service worker: keeps the app shell and every icon on the phone after first view.
-const SHELL = 'tft-shell-v3';
+const SHELL = 'tft-shell-v4';
 const IMGS = 'tft-img-v1';
 const SHELL_FILES = ['./', 'index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-180.png', 'icon-maskable-512.png'];
 

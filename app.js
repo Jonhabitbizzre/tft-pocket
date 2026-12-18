@@ -273,8 +273,15 @@ const tcell = (src, name, attr, cls = '', fb = '') =>
 
 function viewTierlist() {
   const kind = state.filter.tlkind ??= 'augments';
-  let h = chips('tlkind', [['augments', 'Augments'], ['items', 'Items']]);
-  if (kind === 'augments') {
+  let h = chips('tlkind', [['augments', 'Augments'], ['items', 'Items'], ['champions', 'Champions']]);
+  if (kind === 'champions') {
+    h += `<div class="muted" style="margin:-2px 0 4px">Ranked by the best TFT Academy comp each champion carries.</div>`;
+    h += tierGroups(champTiers(), a => {
+      const c = state.d.champs[a];
+      if (!c || !match(c.name, ...c.traitList.map(t => t.name))) return '';
+      return tcell(champImg(a), c.name, `data-champ="${esc(a)}"`, `cost${c.cost} ccell`);
+    });
+  } else if (kind === 'augments') {
     const rar = state.filter.tlrar ??= '2';
     const stages = [...new Set(Object.values(state.d.augTier).map(t => t.stage))]
       .sort((a, b) => (a === 'All' ? -1 : b === 'All' ? 1 : a.localeCompare(b)));
@@ -304,6 +311,28 @@ function viewTierlist() {
     });
   }
   return h;
+}
+
+// A champion's tier = best tier among public comps where it is a carry
+// (the comp's main champion, or a final-board unit holding 3 items).
+function champTiers() {
+  const best = {};
+  for (const g of state.d.comps) {
+    const rank = TIERS.indexOf(g.tier);
+    if (rank < 0) continue;
+    const carries = new Set(g.finalComp.filter(u => (u.items || []).length >= 3).map(u => u.apiName));
+    if (g.mainChampion?.apiName) carries.add(g.mainChampion.apiName);
+    for (const a of carries) {
+      const cur = best[a] ?? (best[a] = { rank, n: 0 });
+      cur.rank = Math.min(cur.rank, rank);
+      cur.n++;
+    }
+  }
+  const tiers = {};
+  Object.entries(best)
+    .sort(([a, x], [b, y]) => x.rank - y.rank || y.n - x.n || (state.d.champs[a]?.cost || 0) - (state.d.champs[b]?.cost || 0))
+    .forEach(([a, { rank }]) => (tiers[TIERS[rank]] ??= []).push(a));
+  return tiers;
 }
 
 function showAug(api) {
@@ -378,6 +407,8 @@ function showChamp(api) {
   if (!c) return;
   const s = c.stats || {};
   let h = `<div class="row" style="background:none;padding:0">${img(champImg(api), `cost${c.cost}`, c.name)}<div><div class="nm">${esc(c.name)} <span class="muted">${c.cost}g · ${esc(c.role || '')}</span></div><div class="ds">${c.traitList.map(t => esc(t.name)).join(' · ')}</div></div></div>`;
+  const ct = Object.entries(champTiers()).find(([, l]) => l.includes(api))?.[0];
+  if (ct) h += `<div class="traits" style="margin-top:8px"><span class="tr"><b style="background:var(--${ct})">${ct}</b>Carry tier</span></div>`;
   h += `<div class="sec">${esc(c.abilityName || 'Ability')}</div><div class="tip">${rich(c.ability)}</div>`;
   h += `<div class="sec">Stats</div><div class="tip">HP ${s.hp ?? '–'} · AD ${s.ad ?? '–'} · AS ${s.as ?? '–'} · Armor ${s.ar ?? '–'} · MR ${s.mr ?? '–'} · Mana ${s.manaStart ?? 0}/${s.mana ?? '–'}</div>`;
   if (c.recommendedItems?.length) h += `<div class="sec">Recommended items</div>${iconRow(c.recommendedItems, itemImg, state.d.items)}`;
