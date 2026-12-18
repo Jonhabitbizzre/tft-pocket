@@ -327,6 +327,17 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && Date.now() - (state.lastLoad || 0) > 15 * 60e3) { state.lastLoad = Date.now(); load(true); }
 });
 
+// Real install (not a browser shortcut) via Chrome's install prompt.
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('#install').hidden = false; });
+window.addEventListener('appinstalled', () => { installEvt = null; $('#install').hidden = true; });
+$('#install').addEventListener('click', async () => {
+  if (!installEvt) return;
+  installEvt.prompt();
+  await installEvt.userChoice;
+  installEvt = null; $('#install').hidden = true;
+});
+
 if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
 state.lastLoad = Date.now();
 load().then(route);

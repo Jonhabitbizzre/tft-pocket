@@ -1,7 +1,7 @@
 // Service worker: keeps the app shell and every icon on the phone after first view.
-const SHELL = 'tft-shell-v1';
+const SHELL = 'tft-shell-v2';
 const IMGS = 'tft-img-v1';
-const SHELL_FILES = ['./', 'index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-180.png'];
+const SHELL_FILES = ['./', 'index.html', 'app.js', 'app.css', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png', 'icon-180.png', 'icon-maskable-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(SHELL_FILES)).then(() => self.skipWaiting()));
